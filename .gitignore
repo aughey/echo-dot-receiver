@@ -12,3 +12,5 @@ replies/
 *.pem
 *.p12
 *.pfx
+HANDOFF.local.md
+reference/

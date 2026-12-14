@@ -175,22 +175,33 @@ class Receiver:
 
     async def respond(self, turn, path=None, text=None):
         try:
-            self.processing = 'transcribing'
-            if text is None:
-                text = await asyncio.to_thread(self.assistant.transcribe, path)
-            if not text or not text.strip():
-                self.event('speech', 'No speech detected; no model request sent')
-                return
-            self.last_transcript = text
-            self.event('heard', text)
-            self.send(Event.VOICE_ASSISTANT_STT_END, {'text': text})
-            self.send(Event.VOICE_ASSISTANT_INTENT_START)
-            self.processing = 'thinking'
-            reply = await self.assistant.chat(text)
+            if text is None and getattr(self.assistant, 'direct_audio', False):
+                self.processing = 'Gemma listening to audio'
+                self.last_transcript = ''
+                self.event('direct audio', 'WAV sent directly to Gemma; Whisper bypassed')
+                self.send(Event.VOICE_ASSISTANT_STT_END, {'text': ''})
+                self.send(Event.VOICE_ASSISTANT_INTENT_START)
+                reply = await self.assistant.chat_audio(path)
+                self.last_transcript = getattr(self.assistant, 'last_heard', '')
+                if self.last_transcript:
+                    self.event('Gemma heard', self.last_transcript)
+            else:
+                self.processing = 'transcribing'
+                if text is None:
+                    text = await asyncio.to_thread(self.assistant.transcribe, path)
+                if not text or not text.strip():
+                    self.event('speech', 'No speech detected; no model request sent')
+                    return
+                self.last_transcript = text
+                self.event('heard', text)
+                self.send(Event.VOICE_ASSISTANT_STT_END, {'text': text})
+                self.send(Event.VOICE_ASSISTANT_INTENT_START)
+                self.processing = 'thinking'
+                reply = await self.assistant.chat(text)
             if turn != self.turn_id or not self.connected:
                 return
             self.last_reply = reply
-            self.event('Qwen', reply)
+            self.event('model reply', reply)
             self.send(Event.VOICE_ASSISTANT_INTENT_END)
             self.processing = 'creating speech'
             pcm = await asyncio.to_thread(self.assistant.synthesize, reply)
@@ -225,6 +236,7 @@ class Receiver:
                 "can_start": self.connected and self.wake_button is not None,
                 "assistant_enabled": self.assistant is not None,
                 "model": self.config.get('ollama_model', 'qwen3:0.6b'),
+                "input_mode": self.config.get('input_mode', 'transcribe'),
                 "processing": self.processing,
                 "transcript": self.last_transcript, "reply": self.last_reply,
                 "listening": s is not None,
@@ -243,11 +255,12 @@ class Receiver:
                 self.config.update(config)
                 if config.get('assistant_enabled') and self.assistant is None:
                     from local_assistant import LocalAssistant
-                    self.event('models', 'Loading local Whisper speech recognition')
+                    direct = config.get('input_mode') == 'direct_audio'
+                    self.event('models', 'Preparing direct audio input' if direct else 'Loading local Whisper speech recognition')
                     assistant = LocalAssistant(config, ROOT)
                     await asyncio.to_thread(assistant.warmup)
                     self.assistant = assistant
-                    self.event('models', f'Whisper ready; Ollama model {assistant.model_name}')
+                    self.event('models', f'{"Direct audio" if direct else "Whisper"} ready; Ollama model {assistant.model_name}')
                 host, key = config.get("dot_host"), config.get("noise_psk")
                 if not host or not key:
                     await asyncio.sleep(2)
