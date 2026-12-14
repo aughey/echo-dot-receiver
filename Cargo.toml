@@ -1,0 +1,37 @@
+[package]
+name = "echo-dot-receiver"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+esphome-native-api = "=3.1.0"
+hound = "3.5"
+prost = "0.13"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+rig-core = { version = "=0.33.0", features = ["rmcp"] }
+rmcp = { version = "=0.16.0", features = ["client", "server", "transport-streamable-http-server", "transport-streamable-http-client-reqwest", "reqwest"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+snow = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tower-http = { version = "0.6", features = ["limit", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = "thin"
+strip = true

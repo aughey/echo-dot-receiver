@@ -1,3 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-& "$PSScriptRoot\.venv\Scripts\python.exe" "$PSScriptRoot\receiver.py"
+& cargo build --release --locked
+if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
+& "$PSScriptRoot\target\release\echo-dot-receiver.exe"
+if ($LASTEXITCODE -ne 0) { throw 'Receiver exited with an error' }

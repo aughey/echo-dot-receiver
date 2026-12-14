@@ -14,3 +14,36 @@ replies/
 *.pfx
 HANDOFF.local.md
 reference/
+target/
+data/
+*.sqlite*
+*.db
+*.db-shm
+*.db-wal
+
+# Additional local configuration, runtime artifacts and caches
+config.local.*
+*.local.json
+logs/
+.ruff_cache/
+*.db-journal
+*.wav
+*.pcm
+*.raw
+*.dmp
+
+# Downloaded models, firmware and private device backups
+backups/
+firmware/
+private/
+*.gguf
+*.onnx
+*.safetensors
+*.tflite
+*.img
+*.img.gz
+*.bin
+
+# OS metadata
+.DS_Store
+Thumbs.db

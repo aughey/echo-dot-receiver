@@ -19,7 +19,7 @@ from aiohttp import web
 from aioesphomeapi import APIClient
 from aioesphomeapi.model import VoiceAssistantEventType as Event
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_RATE = 16000
 
 
@@ -318,7 +318,7 @@ def make_app(receiver):
     app = web.Application()
 
     async def home(request):
-        return web.FileResponse(ROOT / "index.html")
+        return web.FileResponse(Path(__file__).resolve().parent / "index.html")
 
     async def status(request):
         return web.json_response(receiver.status())

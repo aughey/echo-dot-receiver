@@ -1,85 +1,65 @@
 # Project handoff
 
-Last updated: 2026-12-13. This document records the working installation and decisions made in the original development chat. Recheck live state before diagnosing a new problem.
+Updated 2026-12-13 (America/Chicago). Recheck live state before diagnosing a problem.
 
-## Goal and current behavior
+## Current implementation
 
-Use an unlocked Echo Dot 3rd generation as a local microphone and speaker for a custom application. Home Assistant is not installed or required. The user chose direct audio understanding after finding the original Whisper tiny.en pipeline unreliable.
+The default receiver is now Rust. Run `cargo run --release` from the repository root to build and run the optimized server; `cargo run` runs a development build. It reuses the root `config.local.json`, recordings, replies, local Ollama and installed SAPI voices. No device flashing or new model download is needed for this installation. The Dot is Echo Lab; its active wake word was Alexa during validation. Private installation paths and addresses remain in ignored `HANDOFF.local.md`.
 
-Current path: wake word/action button -> encrypted ESPHome native API -> 16 kHz mono WAV -> local Ollama `gemma4:e4b` -> `{heard, answer}` -> offline Windows SAPI speech -> 16 kHz PCM streamed through the same API to the Dot. Whisper is bypassed entirely in `direct_audio` mode. Wake word is Alexa; the device name is Echo Lab.
-
-The receiver works on Windows with Python 3.12. Ollama 0.40.22 and Gemma 4 E4B were tested; the installed model occupied approximately 6.58 GB. The host has approximately 64 GB RAM and AMD Radeon 780M integrated graphics. No NVIDIA GPU is available. Do not assume GPU acceleration or promise a particular latency.
+The former Python implementation, tests, requirements, dashboard, and original README/handoff are in `legacy/python/`. `start-legacy.ps1` runs the fallback using the root venv and configuration. Its receiver and model-preparation paths were adjusted for the new location. Whisper transcription remains available only in that fallback. Do not subscribe two voice controllers to the Dot simultaneously.
 
 ## Code map
 
 | File | Responsibility |
 | --- | --- |
-| `receiver.py` | ESPHome connection, recording, turn lifecycle, HTTP API, PCM playback |
-| `local_assistant.py` | Direct audio Gemma requests, optional Whisper, text prompts, SAPI synthesis |
-| `index.html` | Local dashboard, recordings, model interpretation, replies, typed questions |
-| `prepare_models.py` | Prepare models according to configured input mode |
-| `config.example.json` | Public configuration template with placeholder key |
-| `start.ps1`, `stop.ps1` | Foreground startup and background PID-based shutdown |
-| `test_receiver.py` | Six regression tests for recording, API safety, streaming and direct audio |
+| `src/main.rs` | Startup, localhost listener, data lock, graceful shutdown |
+| `src/config.rs` | Private config loading and validation; never serialized to HTTP |
+| `src/protocol.rs` | Noise initiator, authenticated encrypted frames, dedicated bounded reader |
+| `src/receiver.rs` | Reconnects, native API setup, capture, turn jobs/cancellation, paced speaker stream |
+| `src/sapi.ps1` | Fixed SAPI COM helper called by Rust; text is read from a private file and spoken literally |
+| `src/agent.rs` | Original WAV direct Gemma request; Rig agent and MCP client for tools/text |
+| `src/tools.rs` | RMCP server: LangSearch web search, Open-Meteo weather, UTC time |
+| `src/store.rs` | SQLite turns and tool audits, crash recovery, bounded context queries |
+| `src/web.rs`, `web/index.html` | Axum API, dashboard, local-origin and recording-path checks |
+| `tests/` | Agent/API/database/device integration and opt-in live checks |
 
-`config.local.json` contains the actual Dot address and native API encryption key. `device.key` is another local copy of the key. Both are ignored. Read values only as needed; never print or commit them. The public template deliberately uses a sample address.
+## Model and tools
 
-## Running and checking
+Audio goes directly to local Gemma in `messages[].images`, with the original WAV bytes. The structured `heard` field remains the model's interpretation, not verified ASR. Ordinary audio requests return a brief answer. If Gemma sets `needs_tools`, Rig receives the original audio again and can invoke MCP tools. Text requests use Rig immediately. Thinking is disabled, context is 4096, replies are short, and the agent loop is bounded. The last three completed turns provide context across restarts; direct requests reload original WAVs when available.
 
-Follow README.md for a fresh environment. On the existing host the venv and models are already installed. Avoid starting a second receiver while the background instance is connected.
+Rig 0.33 and RMCP 0.16 are pinned as a compatible pair targeting Rust 1.90+. The lockfile is tracked. `agent_model` defaults to `gemma4:e4b`; it must support tools, and audio for voice tool requests. The installed Gemma reported completion, vision, audio, tools and thinking capabilities.
 
-```powershell
-# Run from the repository directory.
-Invoke-RestMethod http://127.0.0.1:8765/api/status
-.\start.ps1
-# Ctrl+C stops a foreground instance. For the recorded background PID:
-.\stop.ps1
-.\.venv\Scripts\python.exe -m pytest -q
-git diff --check
-```
+The agent discovers and calls the local Streamable HTTP `/mcp` endpoint through RMCP. Other local MCP clients can use it too. Search needs the process environment variable `LANGSEARCH_API_KEY`; no key was supplied during migration. Weather uses Open-Meteo without a key; country code and region can narrow ambiguous city names. Tools use fixed provider URLs, timeouts and no redirects. Tool arguments/results are audited locally. Adding arbitrary external MCP servers is not yet configurable.
 
-The dashboard is http://127.0.0.1:8765. Its status endpoint excludes the key but can include personal utterances, so do not publish status dumps. The receiver initiates its encrypted connection to Dot TCP 6053; no inbound audio port or Home Assistant server is needed. Only one voice controller should subscribe at a time.
+## Persistence and operation
 
-For a hidden background instance in PowerShell:
+`data/history.sqlite3` contains turns and tool audits, with WAL and full synchronous commits. Never publish it or its sidecar files. Pending inference/playback is marked interrupted on startup. Answers are saved before playback so a later speech failure preserves them. Recordings and synthesized WAVs remain private in root ignored directories. There is no automatic retention/deletion policy.
 
-```powershell
-$echoRoot = (Get-Location).Path
-$echoProcess = Start-Process -FilePath "$echoRoot\.venv\Scripts\python.exe" -ArgumentList '-u','receiver.py' -WorkingDirectory $echoRoot -RedirectStandardOutput "$echoRoot\receiver.stdout.log" -RedirectStandardError "$echoRoot\receiver.stderr.log" -WindowStyle Hidden -PassThru
-$echoProcess.Id | Set-Content -LiteralPath "$echoRoot\receiver.pid"
-```
+The receiver binds to `127.0.0.1:8765` by default. `/healthz` is HTTP liveness; `/api/status` reports actual device state without keys. `/api/history` returns the latest 100 turns. `/api/ask` accepts `text` and optional `speak` (default true); use false for device-independent text chat. `/api/wake` requests capture; `/api/stop` finishes capture or cancels the current job. See README for the endpoint table and new status schema.
 
-Use the dashboard's typed question feature to isolate LLM/speaker issues from microphone issues. `/api/ask` accepts a JSON `text` field; a busy receiver returns 409. `/api/wake` starts capture and `/api/stop` finishes it. WAVs and generated speech remain in ignored `recordings/` and `replies/`; conversation history is RAM-only and clears on restart.
+The data-directory lock prevents two Rust instances using the same SQLite files. The port prevents two listeners there. Neither detects a Python receiver on a different port; stop that receiver explicitly. `stop.ps1` checks recorded process paths before force-stopping a background PID. Ctrl+C is the graceful shutdown path.
 
-## Important implementation details
+## Native protocol details to preserve
 
-- Send base64 of the original WAV in Ollama `messages[-1].images`. In the tested release an `audios` field could be silently ignored. Regression tests check the exact WAV payload.
-- One audio request asks Gemma for structured strings `heard` and `answer`. This improved grounding compared with a plain answer prompt. It is still fallible and is not separate ASR.
-- Thinking disabled, context 4096, maximum prediction 256, temperature zero, keep-alive 30 minutes. Last three exchanges retain their audio in RAM.
-- Windows SAPI uses `SAPI.SpFileStream` format type 18 and `Speak(text, 16)` to treat speech as text rather than XML. Audio is mono 16 kHz signed 16-bit PCM.
-- Input `data2` is a separate alternate channel, not interleaved stereo. Do not combine it as stereo samples.
-- Output is bracketed by native voice assistant events, streamed in 1024-byte PCM chunks, followed by stream end and run end. Preserve cancellation/turn IDs so a new wake cannot play an older reply.
-- `faster-whisper` remains available for `input_mode: "transcribe"` with `qwen3:0.6b`. The tested AV pin is 16.0.1; AV 19 caused a `metadata_errors` compatibility failure. Normal Whisper startup uses local cache only; prepare models explicitly when switching modes.
+- TECHO5 supplies mono 16 kHz signed little-endian 16-bit PCM. `data2` is a separate alternate channel; never interleave it.
+- Noise is `Noise_NNpsk0_25519_ChaChaPoly_SHA256`, with prologue `NoiseAPIInit\0\0`. Never fall back to plaintext.
+- Successful password authentication can produce **no AuthenticationResponse**. Proceed after Hello over the already authenticated Noise connection; reject an explicit invalid-password response.
+- `SubscribeVoiceAssistantRequest.flags` must include **API_AUDIO = 1 << 2**. A response with port zero selects audio over the encrypted native connection.
+- Device audio end completes capture. A stop request aborts it. Silence and wall-clock recording limits also finish capture.
+- A new wake cancels and joins the old job before starting another. Cancellation may interrupt inference, but must not interrupt a partially written encrypted packet. Timed-out writes invalidate the connection.
+- Speech uses SAPI format 18 and Speak flag 16. Output events bracket 1024-byte PCM chunks and stream/run completion.
+- A dedicated frame reader avoids partial-read cancellation in the actor's select loop; cipher nonce order is serialized with outgoing writes.
 
-## What was verified
+## Validation during migration
 
-Six tests passed before this handoff: WAV framing/channel handling and recording persistence; capture duration limits; HTTP secret exclusion and traversal protection; text response PCM streaming; direct mode bypassing transcription; exact original WAV inclusion and structured Gemma response parsing.
+Automated Rust coverage includes encrypted Noise handshake and fragmented frames, cipher nonce ordering, a simulated Dot that omits authentication success, API-audio flags, capture/end handling, alternate-channel separation, capture memory/time/silence limits, cancellation of pending inference, WAV validation, exact original WAV payload, persisted history/crash recovery, MCP discovery and audited calls over HTTP, a complete Rig→MCP→Ollama tool loop with a mock model, host/origin rejection, key exclusion, recording traversal, and API input/conflict behavior. The six legacy Python tests also pass.
 
-Live direct audio answered a spoken 17 minus 8 question with nine. Separate saved-audio tests correctly interpreted two plus two and returned four. Native device logs confirmed playback completed, including a roughly 2.64 second reply with zero underruns, clipping, or dropped audio. These are historical observations, not a guarantee about future inputs.
+Live checks completed: Rust connected to Echo Lab and discovered its Wake button and Alexa configuration; a typed question produced a model answer, synthesized SAPI speech and completed PCM streaming to the Dot. Open-Meteo returned a Chicago forecast through MCP. A SAPI-generated WAV was passed through the Rust direct-audio path to local Gemma and returned nonempty interpretation/answer fields. Live test content and artifacts remain ignored. Search was not live-tested because no LangSearch key was configured. Fresh human speech capture has not been evaluated for recognition quality in this migration, and speaker streaming completion is not an independent acoustic recording of playback.
 
-## Speech reliability and diagnostics
+Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `.venv\Scripts\python.exe -m pytest -q legacy/python`, and `git diff --check`. Optional live tests are in `tests/live.rs`; set `ECHO_TEST_WAV` to a WAV basename in recordings and run `cargo test --test live -- --ignored` with Ollama available.
 
-Earlier recordings had peaks around -3 to -10 dBFS and RMS around -23 to -30 dBFS without clipping. The issue was not established to be insufficient gain. The Dot was configured with all microphones mixed, gain 20, leveling and echo cancellation. Both Dot endpoint detection and receiver silence termination can affect captured speech; Whisper VAD added another boundary in the old pipeline. Current receiver defaults: threshold 0.012, silence 1.5 seconds, maximum 20 seconds.
+## Remaining limits
 
-Inspect a saved recording before changing gain. Compare audio, model-generated `heard`, and answer independently. Some direct audio words were still misheard. The application does not execute model-generated device actions.
+This is a tested migration, not a guarantee of fault-free behavior. Gemma can misinterpret audio, skip needed tools, or form invalid tool arguments. Tool execution errors must remain visible rather than become invented facts. The initial audio interpretation and a subsequent tool answer can require two model calls. No latency promise is made on this host's integrated graphics. Weather city ambiguity may require clarification. There are no arbitrary model-generated device actions, shell tools, remote dashboard bindings, or automatic history pruning.
 
-Ignored stdout/stderr logs provide receiver diagnostics. Dot native API `subscribe_logs` can replay recent INFO logs; playback messages report bytes, duration, gaps and underruns. This worked even when the installation laptop was unavailable. `subscribe_states` returns None in the tested client; do not treat it as an unsubscribe function.
-
-## Device and private artifacts
-
-See docs/device-setup.md for historical unlock, backups, dual-slot stock installation and TECHO5 details. The Linux laptop used for USB installation is separate from the Windows runtime host. Its last SSH attempt timed out; the Dot continued working over Wi-Fi. Check reachability before relying on laptop files.
-
-Actual keys, Wi-Fi configuration, firmware and full backup images are intentionally absent from GitHub. Private local and laptop locations are recorded in HANDOFF.local.md on the original host. A fresh clone requires separately obtaining the device key and installing the model; GitHub alone is not a recovery backup.
-
-## Suggested new-chat prompt
-
-> Read README.md, HANDOFF.md, AGENTS.md, and HANDOFF.local.md if present. This is an already working TECHO5 Echo Dot receiver using direct Gemma audio and SAPI speech replies. Check git status and the live receiver status before changing anything. Continue from this installation; do not repeat device flashing as part of receiver setup.
+Original device setup, backups, bootloader and TECHO5 recovery instructions are separate from receiver development. See `docs/device-setup.md` and the archived original handoff; never repeat flashing as routine receiver setup.

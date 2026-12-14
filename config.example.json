@@ -4,7 +4,10 @@
   "assistant_enabled": true,
   "input_mode": "direct_audio",
   "ollama_model": "gemma4:e4b",
-  "whisper_model": "tiny.en",
+  "agent_model": "gemma4:e4b",
+  "ollama_url": "http://127.0.0.1:11434",
+  "device_enabled": true,
+  "port": 8765,
   "speech_threshold": 0.012,
   "silence_seconds": 1.5,
   "max_seconds": 20

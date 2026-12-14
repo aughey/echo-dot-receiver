@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parents[2]
 config_path = root / 'config.local.json'
 config = json.loads(config_path.read_text()) if config_path.exists() else {}
 if config.get('input_mode', 'direct_audio') == 'direct_audio':
